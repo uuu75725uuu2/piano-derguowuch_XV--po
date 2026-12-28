@@ -274,6 +274,7 @@
   .lvbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#f2a900,#ffcf4d);transition:width .4s}
   .sRule{font-size:13px;color:#555;margin-top:2px;line-height:1.4}
   .sRule b{color:#8a5a00}
+  .sSrc{font-size:14px;font-weight:700;color:#1d6f8a;margin-top:2px;line-height:1.4} .sSrc[hidden],body.comp .sSrc{display:none}
   .staffBox{position:relative;flex:1;min-height:0;display:flex}
   #sStaff{flex:1;min-height:0;width:100%;display:block}
   .sl{stroke:#333;stroke-width:2}
@@ -405,6 +406,7 @@
       <span class="lv nw" id="rLv">🌱 新手</span><span class="lvbar"><i id="rBar"></i></span><small id="rNext"></small>
     </div>
     <div class="sRule" id="sRule">計分：一次答對 <b>+10</b>（加線、升降、點琴鍵／聽我彈各 ×1.5）・4 秒內答對再 <b>+2～+5</b>・連續答對 5／10／20 個以上每題再 <b>+5／+10／+15</b>・只錯一次改正後 <b>+2</b>、錯兩次以上 0 分・答錯不扣分但連續答對歸零</div>
+    <div class="sSrc" id="sSrc" hidden></div>
     <div class="staffBox" id="staffBox">
       <svg id="sStaff" preserveAspectRatio="xMidYMid meet" role="img" aria-label="視譜題目"></svg>
       <div class="sStart" id="sStart"><div class="sStartIn"><div class="big" id="sStartTitle"></div><button id="sStartBtn" class="gold big">▶ 開始</button><div class="small" id="sStartSub">按下開始才會出題並開始計時</div></div></div>
@@ -496,6 +498,9 @@
    [開始拍, 長度, 音(或和弦陣列), 選項]  st=斷奏 f=指法 g=連桿組 */
 // 目前的曲子：網址最後是 #flower 就是「花和大地」，否則是「德國舞曲」
 const SONG = ({'#flower':'flower','#drink':'drink','#tavern':'tavern','#purcell':'purcell','#fairy':'fairy','#gmaj':'gmaj','#fmaj':'fmaj','#menuett':'menuett','#gavotte':'gavotte','#japan':'japan','#clock':'clock'})[location.hash] || 'dance';
+/* 每首曲子的資料都在 songData() 裡，傳入曲子代號就回傳那一首。跟譜練習只用目前這首，視譜練習會拿每一首來出題。
+   加新曲子照舊在裡面加一段 if(SONG==='代號'){…}，視譜就會自動用到 */
+function songData(SONG){
 let ACC=[];   // 合奏的其他聲部（只在自動播放時當伴奏發聲，不用彈）
 let RH = [
   [0,1,'G4',{st:1,dyn:'p'}],
@@ -841,6 +846,9 @@ if(SONG==='gmaj'){
   END=28;
   BARS=[]; for(let n=1;n<=7;n++) BARS.push({k:''+n,name:'第'+n+'小節',f:(n-1)*4,t:n*4});
 }
+return {RH,LH,ACC,END,BARS};
+}
+const {RH,LH,ACC,END,BARS}=songData(SONG);
 const LOOP_REPS=50;
 function loopSegs(){ // 選定範圍內的段落（跨過 1. 結尾時直接接 2.）
   let a=+$('loopA').value, b=+$('loopB').value; if(b<a){const t=a;a=b;b=t;}
@@ -1128,6 +1136,7 @@ const SONG_TITLE={dance:'德國舞曲',flower:'花和大地',drink:'好喝的飲
 /* ===== 更新紀錄 =====
    每次改版只要在最上面加一筆：v 版本、d 日期、t 改了什麼（一兩行，寫給家長看）。右上角的版本號就是第一筆的 v。 */
 const CHANGES=[
+  {v:'v43',d:'12 月 28 日',t:['視譜練習和比賽的題目，改從現有曲子裡取一小段，認的就是平常會彈到的音。','另外加了 10 首沒有版權的曲子當題目，例如《小星星》《快樂頌》《給愛麗絲》。','做完一行會告訴你這段出自哪首曲子；計分和原有成績都不變。']},
   {v:'v42',d:'12 月 28 日',t:['點版本號可以看每一版改了什麼。']},
   {v:'v41',d:'12 月 28 日',t:['新增曲子《古老的大鐘》。','曲目選單改成彩色圖示，每首歌一個。']},
   {v:'v40',d:'12 月 28 日',t:['新增曲子《日本童謠（第一部）》，可以配合其他聲部的伴奏。']},
@@ -2177,19 +2186,91 @@ const midiOf=(d,a)=>12*(Math.floor(d/7)+1)+STEP12[d%7]+a;
 const nameOf=n=>(n.a>0?'升':n.a<0?'降':'')+LETN[n.d%7];
 const keyName=m=>['Do','升Do','Re','升Re','Mi','Fa','升Fa','Sol','升Sol','La','升La','Si'][m%12];
 function saveCfg(){ try{localStorage.setItem('sightCfg',JSON.stringify(CP.on&&CP.base?{...sCfg,...CP.base}:sCfg));}catch(_){} }   // 比賽中的個別難度不寫進練習設定
-/* 出題：大譜表每 8 題高低各半；升降固定約 35%，每個音機率相同；不會連續兩題同一個音（跨組也算） */
+/* 出題：從跟譜練習的曲子裡取段落（右手、左手自己要彈的音，不含合奏伴奏），音高和譜號都照原曲，不移調。
+   - 休止符跳過（連續休息超過 4 拍就斷開）；和弦從下往上拆成單音；連續相同的音只出一次。
+   - 每組 8 題是一段 8 個音，或兩段接起來；大譜表是高音、低音各一段，盡量取同一首。
+   - 另外有幾首沒有版權的曲子（EXTRA）當補充，出現機會比她的曲子低。
+   - 先抽曲子再抽段落，每首機會差不多；最近出過的段落先避開。
+   - 選了「加線」「升降記號」時，盡量每 8 題各有 2 個以上；沒選升降就只取沒有升降的段落。
+   - 真的沒有合適的段落，才用隨機的音補（rndNotes） */
 let lastNote=null;
-const shuf=a=>{ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; };
+const rndInt=n=>Math.floor(Math.random()*n), shuf=a=>{ for(let i=a.length-1;i>0;i--){ const j=rndInt(i+1); [a[i],a[j]]=[a[j],a[i]]; } return a; };
+/* 右手預設高音譜號、左手預設低音譜號；譜上不是這樣的寫在這裡：[從第幾拍, 到第幾拍, 譜號]。加新曲子時若有例外要補 */
+const SIGHT_CLEF={dance:{LH:[[0,25,'t']]}, fairy:{LH:[[0,64,'t']]}, gavotte:{LH:[[0,48,'t']]}, purcell:{RH:[[0,41,'b']]}, gmaj:{LH:[[5,12,'t']]}, fmaj:{LH:[[5,12,'t']]}};
+const isLedger=n=>n.d<BOT[n.st]-1||n.d>TOPD[n.st]+1;
+/* 只給視譜出題用的無版權曲子（不在曲目選單裡）。旋律寫法同上面的曲子：「音名:拍長」，| 是小節線；beats 每小節幾拍、up 弱起幾拍。
+   at：要用的版本 [譜號, 移幾個音級, 移幾個半音]，例如 ['b',-7,-12] 是低八度放低音譜號。lh：原曲的左手（有才寫）。
+   以後要變成完整的跟彈曲，把 n（和 lh）搬進 songData()，再配琴譜圖就可以 */
+const EXTRA={
+  star:{title:'小星星',by:'法國民謠 Ah! vous dirai-je, maman，1761',beats:4,up:0,at:[['t',4,7],['b',-7,-12],['b',-8,-14]],
+    n:'C4:1 C4:1 G4:1 G4:1 | A4:1 A4:1 G4:2 | F4:1 F4:1 E4:1 E4:1 | D4:1 D4:1 C4:2 | G4:1 G4:1 F4:1 F4:1 | E4:1 E4:1 D4:2 | G4:1 G4:1 F4:1 F4:1 | E4:1 E4:1 D4:2 | C4:1 C4:1 G4:1 G4:1 | A4:1 A4:1 G4:2 | F4:1 F4:1 E4:1 E4:1 | D4:1 D4:1 C4:2'},
+  ode:{title:'快樂頌',by:'貝多芬 第九號交響曲，1824',beats:4,up:0,at:[['t',0,0],['t',-3,-5],['b',-11,-19],['b',-12,-21]],
+    n:'B4:1 B4:1 C5:1 D5:1 | D5:1 C5:1 B4:1 A4:1 | G4:1 G4:1 A4:1 B4:1 | B4:1.5 A4:.5 A4:2 | B4:1 B4:1 C5:1 D5:1 | D5:1 C5:1 B4:1 A4:1 | G4:1 G4:1 A4:1 B4:1 | A4:1.5 G4:.5 G4:2 | A4:1 A4:1 B4:1 G4:1 | A4:1 B4:.5 C5:.5 B4:1 G4:1 | A4:1 B4:.5 C5:.5 B4:1 A4:1 | G4:1 A4:1 D4:1 B4:1 | B4:1 B4:1 C5:1 D5:1 | D5:1 C5:1 B4:1 A4:1 | G4:1 G4:1 A4:1 B4:1 | A4:1.5 G4:.5 G4:2'},
+  tiger:{title:'兩隻老虎',by:'法國民謠 Frère Jacques，約 1780',beats:4,up:0,at:[['t',0,0],['t',-3,-5],['b',-10,-17],['b',-11,-19]],
+    n:'F4:1 G4:1 A4:1 F4:1 | F4:1 G4:1 A4:1 F4:1 | A4:1 Bb4:1 C5:2 | A4:1 Bb4:1 C5:2 | C5:.5 D5:.5 C5:.5 Bb4:.5 A4:1 F4:1 | C5:.5 D5:.5 C5:.5 Bb4:.5 A4:1 F4:1 | F4:1 C4:1 F4:2 | F4:1 C4:1 F4:2'},
+  london:{title:'倫敦鐵橋',by:'英國童謠，這個旋律 1879 年已出版',beats:2,up:0,at:[['t',0,0],['t',4,7],['b',-10,-17],['b',-11,-19]],
+    n:'C5:.75 D5:.25 C5:.5 Bb4:.5 | A4:.5 Bb4:.5 C5:1 | G4:.5 A4:.5 Bb4:1 | A4:.5 Bb4:.5 C5:1 | C5:.75 D5:.25 C5:.5 Bb4:.5 | A4:.5 Bb4:.5 C5:1 | G4:1 C5:1 | A4:.5 F4:1.5'},
+  mary:{title:'瑪莉有隻小羊',by:'美國民謠 Goodnight, Ladies 的副歌，1867',beats:4,up:0,at:[['t',4,7],['t',5,9],['b',-7,-12],['b',-6,-10]],
+    n:'E4:1 D4:1 C4:1 D4:1 | E4:1 E4:1 E4:2 | D4:1 D4:1 D4:2 | E4:1 G4:1 G4:2 | E4:1 D4:1 C4:1 D4:1 | E4:1 E4:1 E4:1 E4:1 | D4:1 D4:1 E4:1 D4:1 | C4:4'},
+  bee:{title:'小蜜蜂',by:'德國民謠 Hänschen klein，19 世紀',beats:4,up:0,at:[['t',0,0],['t',3,5],['b',-4,-7],['b',-9,-16]],
+    n:'A4:1 F#4:1 F#4:2 | G4:1 E4:1 E4:2 | D4:1 E4:1 F#4:1 G4:1 | A4:1 A4:1 A4:2 | A4:1 F#4:1 F#4:2 | G4:1 E4:1 E4:2 | D4:1 F#4:1 A4:1 A4:1 | D4:4 | E4:1 E4:1 E4:1 E4:1 | E4:1 F#4:1 G4:2 | F#4:1 F#4:1 F#4:1 F#4:1 | F#4:1 G4:1 A4:2 | A4:1 F#4:1 F#4:2 | G4:1 E4:1 E4:2 | D4:1 F#4:1 A4:1 A4:1 | D4:4'},
+  brahms:{title:'布拉姆斯搖籃曲',by:'布拉姆斯 作品 49 之 4，1868',beats:3,up:1,at:[['t',2,3],['t',0,0],['b',-8,-14],['b',-11,-19]],
+    n:'F#4:.5 F#4:.5 | A4:1.5 F#4:.5 F#4:1 | A4:1 r:1 F#4:.5 A4:.5 | D5:1 C#5:1.5 B4:.5 | B4:1 A4:1 E4:.5 F#4:.5 | G4:1 E4:1 E4:.5 F#4:.5 | G4:1 r:1 E4:.5 G4:.5 | C#5:.5 B4:.5 A4:1 C#5:1 | D5:1 r:1 D4:.5 D4:.5 | D5:2 B4:.5 G4:.5 | A4:2 F#4:.5 D4:.5 | G4:1 A4:1 B4:1 | A4:2 D4:.5 D4:.5 | D5:2 B4:.5 G4:.5 | A4:2 F#4:.5 D4:.5 | G4:1 F#4:1 E4:1 | D4:2'},
+  green:{title:'綠袖子',by:'英國民謠，約 1580',beats:6,up:1,at:[['t',0,0],['b',-14,-24],['b',-11,-19]],
+    n:'A4:1 | C5:2 D5:1 E5:1.5 F5:.5 E5:1 | D5:2 B4:1 G4:1.5 A4:.5 B4:1 | C5:2 A4:1 A4:1.5 G#4:.5 A4:1 | B4:2 G#4:1 E4:2 A4:1 | C5:2 D5:1 E5:1.5 F5:.5 E5:1 | D5:2 B4:1 G4:1.5 A4:.5 B4:1 | C5:1.5 B4:.5 A4:1 G#4:1.5 F#4:.5 G#4:1 | A4:3 A4:3 | G5:3 G5:1.5 F5:.5 E5:1 | D5:2 B4:1 G4:1.5 A4:.5 B4:1 | C5:2 A4:1 A4:1.5 G#4:.5 A4:1 | B4:2 G#4:1 E4:3 | G5:3 G5:1.5 F5:.5 E5:1 | D5:2 B4:1 G4:1.5 A4:.5 B4:1 | C5:1.5 B4:.5 A4:1 G#4:1.5 F#4:.5 G#4:1 | A4:3 A4:2'},
+  elise:{title:'給愛麗絲',by:'貝多芬 WoO 59，1810 作，1867 出版；只取開頭主題的旋律',beats:1.5,up:.5,at:[['t',0,0],['b',-14,-24]],
+    n:'E5:.25 D#5:.25 | E5:.25 D#5:.25 E5:.25 B4:.25 D5:.25 C5:.25 | A4:.5 r:.25 C4:.25 E4:.25 A4:.25 | B4:.5 r:.25 E4:.25 G#4:.25 B4:.25 | C5:.5 r:.25 E4:.25 E5:.25 D#5:.25 | E5:.25 D#5:.25 E5:.25 B4:.25 D5:.25 C5:.25 | A4:.5 r:.25 C4:.25 E4:.25 A4:.25 | B4:.5 r:.25 E4:.25 C5:.25 B4:.25 | A4:.5 r:.25 B4:.25 C5:.25 D5:.25 | E5:.75 G4:.25 F5:.25 E5:.25 | D5:.75 F4:.25 E5:.25 D5:.25 | C5:.75 E4:.25 D5:.25 C5:.25 | B4:.5 r:.5'},
+  petzold:{title:'G 大調小步舞曲',by:'裴佐德（舊說巴赫）BWV Anh. 114，1725 年的樂譜集；取第 1～16 小節，不含裝飾音',beats:3,up:0,at:[['t',0,0]],
+    n:'D5:1 G4:.5 A4:.5 B4:.5 C5:.5 | D5:1 G4:1 G4:1 | E5:1 C5:.5 D5:.5 E5:.5 F#5:.5 | G5:1 G4:1 G4:1 | C5:1 D5:.5 C5:.5 B4:.5 A4:.5 | B4:1 C5:.5 B4:.5 A4:.5 G4:.5 | F#4:1 G4:.5 A4:.5 B4:.5 G4:.5 | A4:3 | D5:1 G4:.5 A4:.5 B4:.5 C5:.5 | D5:1 G4:1 G4:1 | E5:1 C5:.5 D5:.5 E5:.5 F#5:.5 | G5:1 G4:1 G4:1 | C5:1 D5:.5 C5:.5 B4:.5 A4:.5 | B4:1 C5:.5 B4:.5 A4:.5 G4:.5 | A4:1 B4:.5 A4:.5 G4:.5 F#4:.5 | G4:3',
+    lh:'G3+B3+D4:2 A3:1 | B3:3 | C4:3 | B3:3 | A3:3 | G3:3 | D4:1 B3:1 G3:1 | D4:1 D3:.5 C4:.5 B3:.5 A3:.5 | B3:2 A3:1 | G3:1 B3:1 G3:1 | C4:3 | B3:1 C4:.5 B3:.5 A3:.5 G3:.5 | A3:2 F#3:1 | G3:2 B3:1 | C4:1 D4:1 D3:1 | G3:2 G2:1'}
+};
+const songName=id=>EXTRA[id]?EXTRA[id].title:SONG_TITLE[id];
+const extraNotes=str=>{ let b=0; return str.split(/[\s|]+/).filter(Boolean).map(t=>{ const [n,d]=t.split(':'), x=[b,+d,n==='r'?null:n.includes('+')?n.split('+'):n]; b+=+d; return x; }); };
+let _lines=null, _bars={}, _pool={}, recentP=[];
+function sightLines(){ if(_lines) return _lines; _lines=[];
+  const add=(id,h,notes,clefAt,ds,hs)=>{ let o=[], end=0; const cut=()=>{ if(o.length>1) _lines.push({id,h,o}); o=[]; };
+    notes.forEach(([b,len,n])=>{ if(n==null) return; const st=clefAt(b); if(o.length && (b-end>4 || o[o.length-1].st!==st)) cut(); end=b+len;
+      (Array.isArray(n)?n:[n]).map(parse).sort((x,y)=>x.midi-y.midi).forEach(p=>{ const d=p.oct*7+LETTERS.indexOf(p.L)+ds, a=p.midi+hs-midiOf(d,0), q=o[o.length-1];
+        if(!q || q.d!==d || q.a!==a) o.push({st,d,a,b}); }); }); cut(); };
+  Object.keys(SONG_TITLE).forEach(id=>{ const D=songData(id); _bars[id]=D.BARS;
+    ['RH','LH'].forEach(h=>{ const ex=(SIGHT_CLEF[id]||{})[h]||[]; add(id,h,D[h],b=>{ const c=ex.find(x=>b>=x[0]&&b<x[1]); return c?c[2]:(h==='RH'?'t':'b'); },0,0); }); });
+  Object.keys(EXTRA).forEach(id=>{ const E=EXTRA[id], N=extraNotes(E.n); E.at.forEach(([st,ds,hs])=>add(id,'RH',N,()=>st,ds,hs)); if(E.lh) add(id,'LH',extraNotes(E.lh),()=>'b',0,0); });
+  return _lines; }
+/* 符合目前設定、長度 n 的所有段落，依曲子分組：[[段落,…],…] */
+function sightPool(st,n){ const k=[st,sCfg.range,sCfg.acc,n].join(); if(_pool[k]) return _pool[k];
+  const [lo,hi]=RANGES[st][sCfg.range], by={}, need= n>=6?4 : n>=4?3 : Math.min(n,2);   // need：至少幾個不同的音，太單調的不要
+  sightLines().forEach((L,li)=>{ if(L.o[0].st!==st) return; const seen=new Set((by[L.id]||[]).map(p=>p.c));
+    for(let i=0;i+n<=L.o.length;i++){ const w=L.o.slice(i,i+n); if(w.some(x=>x.d<lo||x.d>hi||(x.a&&!sCfg.acc))||new Set(w.map(x=>x.d)).size<need) continue;
+      const c=w.map(x=>x.d+':'+x.a).join(' '); if(seen.has(c)) continue; seen.add(c); (by[L.id]=by[L.id]||[]).push({id:L.id,h:L.h,li,i,n,c,w}); } });
+  return _pool[k]=Object.values(by); }
+function pickPassage(st,n){ const P=sightPool(st,n); if(!P.length) return null; const wt=P.map(a=>Math.min(4,a.length)*(EXTRA[a[0].id]?.4:1)); let r=Math.random()*wt.reduce((a,b)=>a+b,0), i=0;
+  while(i<P.length-1 && (r-=wt[i])>=0) i++; return P[i][rndInt(P[i].length)]; }
+function rndNotes(st,n){ const [lo,hi]=RANGES[st][sCfg.range], o=[]; for(let i=0;i<n;i++){ let d; do{ d=lo+rndInt(hi-lo+1); }while(o.length && o[o.length-1].d===d);
+    const L=d%7, a= !sCfg.acc||Math.random()>.35 ? 0 : (L===0||L===3)?1 : (L===2||L===6)?-1 : Math.random()<.5?1:-1; o.push({st,d,a}); } return o; }   // 不出現降Do、降Fa、升Mi、升Si
+function genRow(n8,prev){ let best=null; const want=Math.round(n8/4), pair=Math.random()<.6;
+  for(let t=0;t<60;t++){ let plan;
+    if(sCfg.clef==='tb'){ const h=n8>>1, x=n8-2*h, f=rndInt(2); plan=[['t',h+(f?x:0)],['b',h+(f?0:x)]]; if(Math.random()<.5) plan.reverse(); }
+    else { const c=[[n8]]; if(n8>=7) for(let k=3;k<=n8-3;k++) c.push([k,n8-k]); if(n8>=7) c.push([n8]); plan=c[rndInt(c.length)].map(n=>[sCfg.clef,n]); }
+    plan=plan.filter(x=>x[1]>0); const ps=plan.map(([st,n])=>pickPassage(st,n)), row=[]; let bad=0;
+    ps.forEach((p,i)=>{ (p?p.w:rndNotes(...plan[i])).forEach(x=>row.push({st:x.st,d:x.d,a:x.a,midi:0,res:0,...(p?{src:{id:p.id,h:p.h,b:x.b,g:i}}:{})})); if(!p) bad+=8;
+      else recentP.forEach((q,j)=>{ if(q.c===p.c || (q.li===p.li && p.i<q.i+q.n && q.i<p.i+p.n)) bad+= j<2?12:4; }); });
+    if(ps[1] && ps[0] && (ps[0].c===ps[1].c || (ps[0].li===ps[1].li && ps[0].i<ps[1].i+ps[1].n && ps[1].i<ps[0].i+ps[0].n))) bad+=6;
+    row.forEach((x,i)=>{ const q=i?row[i-1]:prev; if(q && q.st===x.st && q.d===x.d) bad+=20; if(row.slice(0,i).some(y=>y.st===x.st&&y.d===x.d&&y.a!==x.a)) bad+=2; });   // 不連續兩題同一個音；同一行不混用同位置的升降和原音
+    if(sCfg.acc) bad+=3*Math.max(0,want-row.filter(x=>x.a).length);
+    if(sCfg.range==='2') bad+=3*Math.max(0,want-row.filter(isLedger).length);
+    if(sCfg.clef==='tb' && pair && !(ps[0]&&ps[1]&&ps[0].id===ps[1].id)) bad+=1;
+    if(!best || bad<best.bad) best={bad,row,ps}; if(!bad) break; }
+  recentP=[...best.ps.filter(Boolean),...recentP].slice(0,8); return best.row; }
 function genNotes(cnt){
   const out=[]; let prev=lastNote;
-  for(let s0=0;s0<cnt;s0+=8){ const n8=Math.min(8,cnt-s0), h=n8>>1, flip=Math.random()<.5;
-    const sts= sCfg.clef==='tb' ? shuf(Array.from({length:n8},(_,i)=> i<h?'t': i<2*h?'b' : flip?'t':'b')) : Array(n8).fill(sCfg.clef);
-    sts.forEach(st=>{ const [lo,hi]=RANGES[st][sCfg.range]; let d; do{ d=lo+Math.floor(Math.random()*(hi-lo+1)); }while(prev && prev.st===st && prev.d===d);
-      prev={st,d,a:0,midi:0,res:0}; out.push(prev); }); }
-  if(sCfg.acc) shuf(out.map((_,i)=>i)).slice(0,Math.round(cnt*.35)).forEach(i=>{ const n=out[i], L=n.d%7;   // 不出現降Do、降Fa、升Mi、升Si
-    n.a= (L===0||L===3)?1 : (L===2||L===6)?-1 : Math.random()<.5?1:-1; });
-  out.forEach(n=>n.midi=midiOf(n.d,n.a)); lastNote=out[out.length-1]; return out;
+  for(let s0=0;s0<cnt;s0+=8){ out.push(...genRow(Math.min(8,cnt-s0),prev)); prev=out[out.length-1]; }
+  out.forEach(n=>n.midi=midiOf(n.d,n.a)); lastNote=prev; return out;
 }
+/* 做完一行後，說明這一行出自哪首曲子的第幾小節 */
+function srcText(row){ const G=[]; row.forEach(n=>{ if(!n.src) return; const B=(_bars[n.src.id]||[]).find(B=>n.src.b>=B.f-1e-6&&n.src.b<B.t-1e-6), k=B?parseInt(B.k):0; let g=G.find(g=>g.g===n.src.g); if(!g) G.push(g={...n.src,k0:k,k1:k}); g.k0=Math.min(g.k0,k); g.k1=Math.max(g.k1,k); });
+  const by=[]; G.forEach(g=>{ let s=by.find(s=>s.id===g.id); if(!s) by.push(s={id:g.id,p:[]}); s.p.push(g); });
+  return by.map(s=>`《${songName(s.id)}》`+(EXTRA[s.id]?'':s.p.map(g=>(s.p.some(x=>x.h!==g.h)?(g.h==='RH'?'右手':'左手'):'')+(g.k1===0?'開頭':g.k0===g.k1?`第 ${g.k0} 小節`:g.k0===0?`開頭到第 ${g.k1} 小節`:`第 ${g.k0}～${g.k1} 小節`)).join('、'))).join('、'); }
+function showSrc(row){ const e=$('sSrc'), t=row?srcText(row):''; e.textContent=t?'剛剛那一行出自：'+t:''; e.hidden=!t; }
 const grand=()=>sCfg.clef==='tb';
 function staffTop(st){ return grand() ? (st==='t'?80 : sCfg.range==='2'?310:250) : 110; }
 function yOf(st,d){ return staffTop(st)+4*SP-(d-BOT[st])*SP/2; }
@@ -2235,7 +2316,7 @@ function hideStart(){ $('sStart').classList.remove('show'); }
 function sightReset(){
   if(CP.on) return;
   SR.pts=0; SR.groupOk=0; S.row=genNotes(8); S.idx=0; S.ok=0; S.tot=0; S.streak=0; S.times=[]; S.wrong=0; S.mod=0; S.t0=null; S.started=false; S.busy=false;
-  setSFb(''); drawSight(); sightStats(); buildNames(); rwShow();
+  setSFb(''); showSrc(null); drawSight(); sightStats(); buildNames(); rwShow();
   const p=curP(); showStart(`<span style="color:${p.color}">${esc(p.avatar)} ${esc(p.name)}</span>，準備好了嗎？`,'按下開始才會出題並開始計時');
 }
 // 聽我彈：等收音真的就緒才出題、才開始計時
@@ -2267,7 +2348,7 @@ function sightAnswer(good,how){
     if(CP.on) compRecord(n,first,ms,sc); else practiceRecord(n,first,sc);
     S.idx++; S.wrong=0; S.mod=0;
     if(CP.on) compAfter();
-    else if(S.idx>=S.row.length){ S.busy=true; drawSight(); sightStats(); rwGroup(); setTimeout(()=>{ S.row=genNotes(8); S.idx=0; S.busy=false; S.t0=performance.now(); drawSight(); },1400); }
+    else if(S.idx>=S.row.length){ S.busy=true; showSrc(S.row); drawSight(); sightStats(); rwGroup(); setTimeout(()=>{ S.row=genNotes(8); S.idx=0; S.busy=false; S.t0=performance.now(); drawSight(); },1400); }
     else { S.t0=performance.now(); drawSight(); sightStats(); }
     buildNames();
   } else {
